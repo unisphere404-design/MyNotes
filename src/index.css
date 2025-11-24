@@ -1,139 +1,644 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+import { useState, useEffect } from "react";
+import { Section, Note, TodoList, SortOption } from "@/types";
+import { storage } from "@/lib/storage";
+import { AppSidebar } from "@/components/AppSidebar";
+import { NoteCard } from "@/components/NoteCard";
+import { NoteEditor } from "@/components/NoteEditor";
+import { DrawingCanvas } from "@/components/DrawingCanvas";
+import { PinModal } from "@/components/PinModal";
+import { TodoListView } from "@/components/TodoListView";
+import { NoteMenu } from "@/components/NoteMenu";
+import { FindInNote } from "@/components/FindInNote";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Plus, Search, StickyNote, ListTodo, ArrowLeft, X, Sparkles } from "lucide-react";
+import { toast } from "sonner";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import jsPDF from "jspdf";
+import html2canvas from "html2canvas";
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+const Index = () => {
+  const [sections, setSections] = useState<Section[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [todoLists, setTodoLists] = useState<TodoList[]>([]);
+  const [activeSection, setActiveSection] = useState<string | null>(null);
+  const [activeNote, setActiveNote] = useState<Note | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SortOption>("date-modified");
+  const [view, setView] = useState<"notes" | "todos">("notes");
+  const [showFindInNote, setShowFindInNote] = useState(false);
+  const [highlightedContent, setHighlightedContent] = useState("");
 
-@layer base {
-  :root {
-    --background: 0 0% 99%;
-    --foreground: 210 20% 15%;
+  // Modals
+  const [showNewSection, setShowNewSection] = useState(false);
+  const [showNewNote, setShowNewNote] = useState(false);
+  const [showDrawing, setShowDrawing] = useState(false);
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [pinModalConfig, setPinModalConfig] = useState<{
+    mode: "set" | "verify";
+    title: string;
+    onSubmit: (pin: string) => void;
+  } | null>(null);
 
-    --card: 0 0% 100%;
-    --card-foreground: 210 20% 15%;
+  const [newSectionName, setNewSectionName] = useState("");
+  const [newNoteTitle, setNewNoteTitle] = useState("");
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 210 20% 15%;
+  // Load data
+  useEffect(() => {
+    const loadedSections = storage.getSections();
+    const loadedNotes = storage.getNotes();
+    const loadedTodoLists = storage.getTodoLists();
 
-    --primary: 188 91% 35%;
-    --primary-foreground: 0 0% 100%;
+    setSections(loadedSections);
+    setNotes(loadedNotes);
+    setTodoLists(loadedTodoLists);
 
-    --secondary: 210 15% 96%;
-    --secondary-foreground: 210 20% 15%;
+    if (loadedSections.length > 0 && !activeSection) {
+      setActiveSection(loadedSections[0].id);
+    }
+  }, []);
 
-    --muted: 210 15% 96%;
-    --muted-foreground: 210 12% 45%;
+  // Save data
+  useEffect(() => {
+    if (sections.length > 0) storage.saveSections(sections);
+  }, [sections]);
 
-    --accent: 38 92% 50%;
-    --accent-foreground: 0 0% 100%;
+  useEffect(() => {
+    if (notes.length > 0 || notes.length === 0) storage.saveNotes(notes);
+  }, [notes]);
 
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
+  useEffect(() => {
+    if (todoLists.length > 0 || todoLists.length === 0) storage.saveTodoLists(todoLists);
+  }, [todoLists]);
 
-    --border: 214 20% 90%;
-    --input: 214 20% 90%;
-    --ring: 188 91% 35%;
+  // Auto-save note content
+  useEffect(() => {
+    if (activeNote) {
+      const timer = setTimeout(() => {
+        const updatedNotes = notes.map((n) =>
+          n.id === activeNote.id ? { ...activeNote, updatedAt: Date.now() } : n
+        );
+        setNotes(updatedNotes);
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [activeNote?.content]);
 
-    --success: 142 76% 36%;
-    --success-foreground: 0 0% 100%;
+  const createSection = () => {
+    if (!newSectionName.trim()) {
+      toast.error("Please enter a section name");
+      return;
+    }
+    const newSection: Section = {
+      id: Date.now().toString(),
+      name: newSectionName,
+      isLocked: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    setSections([...sections, newSection]);
+    setActiveSection(newSection.id);
+    setNewSectionName("");
+    setShowNewSection(false);
+    toast.success("Section created!");
+  };
 
-    --warning: 38 92% 50%;
-    --warning-foreground: 0 0% 100%;
+  const createNote = () => {
+    if (!activeSection) {
+      toast.error("Please select a section first");
+      return;
+    }
+    if (!newNoteTitle.trim()) {
+      toast.error("Please enter a note title");
+      return;
+    }
+    const newNote: Note = {
+      id: Date.now().toString(),
+      sectionId: activeSection,
+      title: newNoteTitle,
+      content: "",
+      isLocked: false,
+      tags: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    setNotes([...notes, newNote]);
+    setNewNoteTitle("");
+    setShowNewNote(false);
+    toast.success("Note created!");
+  };
 
-    --radius: 0.75rem;
+  const handleNoteClick = (note: Note) => {
+    if (note.isLocked) {
+      setPinModalConfig({
+        mode: "verify",
+        title: "Enter PIN",
+        onSubmit: (pin) => {
+          if (pin === note.pin) {
+            setActiveNote(note);
+            toast.success("Note unlocked!");
+          } else {
+            toast.error("Incorrect PIN");
+          }
+        },
+      });
+      setShowPinModal(true);
+    } else {
+      setActiveNote(note);
+    }
+  };
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 240 5.9% 10%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
-    --sidebar-accent-foreground: 240 5.9% 10%;
-    --sidebar-border: 220 13% 91%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
-  }
+  const handleSectionClick = (sectionId: string) => {
+    const section = sections.find((s) => s.id === sectionId);
+    if (!section) return;
 
-  .dark {
-    --background: 210 20% 8%;
-    --foreground: 210 15% 95%;
+    if (section.isLocked) {
+      setPinModalConfig({
+        mode: "verify",
+        title: "Enter PIN",
+        onSubmit: (pin) => {
+          if (pin === section.pin) {
+            setActiveSection(sectionId);
+            toast.success("Section unlocked!");
+          } else {
+            toast.error("Incorrect PIN");
+          }
+        },
+      });
+      setShowPinModal(true);
+    } else {
+      setActiveSection(sectionId);
+    }
+  };
 
-    --card: 210 20% 10%;
-    --card-foreground: 210 15% 95%;
+  const handleSectionLock = (sectionId: string) => {
+    setPinModalConfig({
+      mode: "set",
+      title: "Lock Section",
+      onSubmit: (pin) => {
+        const updatedSections = sections.map((s) =>
+          s.id === sectionId ? { ...s, isLocked: true, pin } : s
+        );
+        setSections(updatedSections);
+        toast.success("Section locked!");
+      },
+    });
+    setShowPinModal(true);
+  };
 
-    --popover: 210 20% 10%;
-    --popover-foreground: 210 15% 95%;
+  const handleSectionUnlock = (sectionId: string) => {
+    const section = sections.find((s) => s.id === sectionId);
+    if (!section) return;
 
-    --primary: 188 85% 45%;
-    --primary-foreground: 0 0% 100%;
+    setPinModalConfig({
+      mode: "verify",
+      title: "Enter PIN",
+      onSubmit: (pin) => {
+        if (pin === section.pin) {
+          const updatedSections = sections.map((s) =>
+            s.id === sectionId ? { ...s, isLocked: false, pin: undefined } : s
+          );
+          setSections(updatedSections);
+          toast.success("Section unlocked!");
+        } else {
+          toast.error("Incorrect PIN");
+        }
+      },
+    });
+    setShowPinModal(true);
+  };
 
-    --secondary: 210 20% 15%;
-    --secondary-foreground: 210 15% 95%;
+  const handleNoteLock = (noteId: string) => {
+    const note = notes.find((n) => n.id === noteId);
+    if (!note) return;
 
-    --muted: 210 20% 15%;
-    --muted-foreground: 210 12% 60%;
+    if (note.isLocked) {
+      // Unlock note
+      setPinModalConfig({
+        mode: "verify",
+        title: "Enter PIN",
+        onSubmit: (pin) => {
+          if (pin === note.pin) {
+            const updatedNotes = notes.map((n) =>
+              n.id === noteId ? { ...n, isLocked: false, pin: undefined } : n
+            );
+            setNotes(updatedNotes);
+            if (activeNote?.id === noteId) {
+              setActiveNote({ ...note, isLocked: false, pin: undefined });
+            }
+            toast.success("Note unlocked!");
+          } else {
+            toast.error("Incorrect PIN");
+          }
+        },
+      });
+    } else {
+      // Lock note
+      setPinModalConfig({
+        mode: "set",
+        title: "Lock Note",
+        onSubmit: (pin) => {
+          const updatedNotes = notes.map((n) =>
+            n.id === noteId ? { ...n, isLocked: true, pin } : n
+          );
+          setNotes(updatedNotes);
+          if (activeNote?.id === noteId) {
+            setActiveNote(null);
+          }
+          toast.success("Note locked!");
+        },
+      });
+    }
+    setShowPinModal(true);
+  };
 
-    --accent: 38 92% 50%;
-    --accent-foreground: 0 0% 100%;
+  const deleteNote = (noteId: string) => {
+    const note = notes.find((n) => n.id === noteId);
+    if (note?.isLocked) {
+      toast.error("Unlock note before deleting");
+      return;
+    }
+    setNotes(notes.filter((n) => n.id !== noteId));
+    if (activeNote?.id === noteId) setActiveNote(null);
+    toast.success("Note deleted");
+  };
 
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
+  const deleteSection = (sectionId: string) => {
+    setSections(sections.filter((s) => s.id !== sectionId));
+    setNotes(notes.filter((n) => n.sectionId !== sectionId));
+    if (activeSection === sectionId) setActiveSection(sections[0]?.id || null);
+    toast.success("Section deleted");
+  };
 
-    --border: 210 20% 20%;
-    --input: 210 20% 20%;
-    --ring: 188 85% 45%;
+  const insertDrawing = (imageData: string) => {
+    if (activeNote) {
+      const img = `<img src="${imageData}" style="max-width: 100%; height: auto;" />`;
+      setActiveNote({ ...activeNote, content: activeNote.content + img });
+    }
+  };
 
-    --success: 142 76% 36%;
-    --success-foreground: 0 0% 100%;
+  const exportToPDF = async () => {
+    if (!activeNote) return;
+    
+    const element = document.createElement("div");
+    element.innerHTML = activeNote.content;
+    element.style.padding = "20px";
+    element.style.maxWidth = "800px";
+    document.body.appendChild(element);
 
-    --warning: 38 92% 50%;
-    --warning-foreground: 0 0% 100%;
+    const canvas = await html2canvas(element);
+    document.body.removeChild(element);
 
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
-  }
-}
+    const imgData = canvas.toDataURL("image/png");
+    const pdf = new jsPDF();
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
 
-@layer base {
-  * {
-    @apply border-border;
-  }
+    pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
+    pdf.save(`${activeNote.title}.pdf`);
+    toast.success("Note exported as PDF!");
+  };
 
-  body {
-    @apply bg-background text-foreground;
-  }
+  const handleFindHighlight = (query: string, currentIndex: number) => {
+    if (!activeNote || !query) {
+      setHighlightedContent("");
+      return;
+    }
 
-  mark {
-    @apply rounded px-1;
-  }
+    let content = activeNote.content;
+    const regex = new RegExp(`(${query})`, "gi");
+    let matchCount = 0;
 
-  .prose h1 {
-    @apply text-3xl font-bold mb-4 mt-6;
-  }
+    content = content.replace(regex, (match) => {
+      matchCount++;
+      const highlight =
+        matchCount === currentIndex + 1
+          ? `<mark style="background-color: #fbbf24;">${match}</mark>`
+          : `<mark style="background-color: #fef08a;">${match}</mark>`;
+      return highlight;
+    });
 
-  .prose h2 {
-    @apply text-2xl font-bold mb-3 mt-5;
-  }
+    setHighlightedContent(content);
+  };
 
-  .prose h3 {
-    @apply text-xl font-bold mb-2 mt-4;
-  }
+  const filteredNotes = notes
+    .filter((n) => n.sectionId === activeSection)
+    .filter((n) => {
+      const query = searchQuery.toLowerCase();
+      const titleMatch = n.title.toLowerCase().includes(query);
+      const contentText = n.content.replace(/<[^>]*>/g, "");
+      const contentMatch = contentText.toLowerCase().includes(query);
+      return titleMatch || contentMatch;
+    })
+    .sort((a, b) => {
+      switch (sortBy) {
+        case "date-created":
+          return b.createdAt - a.createdAt;
+        case "date-modified":
+          return b.updatedAt - a.updatedAt;
+        case "a-z":
+          return a.title.localeCompare(b.title);
+        case "z-a":
+          return b.title.localeCompare(a.title);
+        default:
+          return 0;
+      }
+    });
 
-  .prose ul {
-    @apply list-disc pl-6 my-2;
-  }
+  const getHighlightedContent = (content: string, query: string) => {
+    if (!query.trim()) return content;
+    const regex = new RegExp(`(${query})`, "gi");
+    return content.replace(
+      regex,
+      `<mark style="background-color: #fef08a;">$1</mark>`
+    );
+  };
 
-  .prose ol {
-    @apply list-decimal pl-6 my-2;
-  }
+  return (
+    <div className="h-screen flex bg-background overflow-hidden">
+      {/* Sidebar */}
+      {view === "notes" && (
+        <AppSidebar
+          sections={sections}
+          activeSection={activeSection}
+          onSectionClick={handleSectionClick}
+          onAddSection={() => setShowNewSection(true)}
+          onLockSection={handleSectionLock}
+          onUnlockSection={handleSectionUnlock}
+          onRenameSection={(id) => {
+            const name = prompt("Enter new section name:");
+            if (name) {
+              setSections(sections.map((s) => (s.id === id ? { ...s, name } : s)));
+            }
+          }}
+          onDeleteSection={deleteSection}
+        />
+      )}
 
-  .prose ul[data-type="taskList"] {
-    @apply list-none pl-0;
-  }
-}
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {/* Top Header */}
+        <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-10 shadow-sm">
+          <div className="px-6 py-4 flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              {view === "todos" && (
+                <div className="flex items-center gap-2">
+                  <div className="h-10 w-10 rounded-lg bg-gradient-primary flex items-center justify-center">
+                    <ListTodo className="h-5 w-5 text-white" />
+                  </div>
+                  <div>
+                    <h1 className="text-xl font-bold text-foreground">To-Do Lists</h1>
+                    <p className="text-xs text-muted-foreground">Manage your tasks</p>
+                  </div>
+                </div>
+              )}
+              {view === "notes" && !activeNote && (
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-primary" />
+                  <h1 className="text-xl font-semibold text-foreground">
+                    {sections.find((s) => s.id === activeSection)?.name || "Notes"}
+                  </h1>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3">
+              <Button
+                variant={view === "notes" ? "default" : "ghost"}
+                onClick={() => setView("notes")}
+                size="sm"
+                className="rounded-full"
+              >
+                <StickyNote className="h-4 w-4 mr-2" />
+                Notes
+              </Button>
+              <Button
+                variant={view === "todos" ? "default" : "ghost"}
+                onClick={() => setView("todos")}
+                size="sm"
+                className="rounded-full"
+              >
+                <ListTodo className="h-4 w-4 mr-2" />
+                To-Do
+              </Button>
+              <div className="h-6 w-px bg-border" />
+              <ThemeToggle />
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content */}
+        {view === "todos" ? (
+          <TodoListView lists={todoLists} onUpdate={setTodoLists} />
+        ) : activeNote ? (
+          <div className="flex-1 overflow-auto bg-gradient-subtle">
+            <div className="max-w-5xl mx-auto p-8 space-y-4">
+              <div className="flex items-center justify-between">
+                <Button 
+                  variant="ghost" 
+                  onClick={() => {
+                    setActiveNote(null);
+                    setShowFindInNote(false);
+                    setHighlightedContent("");
+                  }}
+                  className="rounded-full"
+                >
+                  <ArrowLeft className="h-4 w-4 mr-2" />
+                  Back to Notes
+                </Button>
+                <NoteMenu
+                  isLocked={activeNote.isLocked}
+                  onLock={() => handleNoteLock(activeNote.id)}
+                  onUnlock={() => handleNoteLock(activeNote.id)}
+                  onExportPDF={exportToPDF}
+                  onFind={() => setShowFindInNote(!showFindInNote)}
+                />
+              </div>
+
+              {showFindInNote && (
+                <FindInNote
+                  content={activeNote.content}
+                  onClose={() => {
+                    setShowFindInNote(false);
+                    setHighlightedContent("");
+                  }}
+                  onHighlight={handleFindHighlight}
+                />
+              )}
+
+              <div className="bg-card rounded-2xl shadow-lg p-8 space-y-6 animate-fade-in">
+                <Input
+                  value={activeNote.title}
+                  onChange={(e) => setActiveNote({ ...activeNote, title: e.target.value })}
+                  className="text-3xl font-bold border-none focus-visible:ring-0 px-0 bg-transparent"
+                  placeholder="Note title..."
+                />
+
+                {showFindInNote && highlightedContent ? (
+                  <div className="prose max-w-none">
+                    <div dangerouslySetInnerHTML={{ __html: highlightedContent }} />
+                  </div>
+                ) : (
+                  <NoteEditor
+                    content={activeNote.content}
+                    onChange={(content) => setActiveNote({ ...activeNote, content })}
+                    onInsertDrawing={() => setShowDrawing(true)}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 overflow-auto bg-gradient-subtle p-6">
+            <div className="max-w-7xl mx-auto space-y-6">
+              {/* Search and Sort Bar */}
+              <div className="flex items-center gap-4 animate-fade-in">
+                <div className="relative flex-1">
+                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
+                  <Input
+                    placeholder="Search notes..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="pl-12 pr-12 h-12 rounded-full bg-card shadow-sm border-border/50 focus:shadow-md transition-shadow"
+                  />
+                  {searchQuery && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full"
+                      onClick={() => setSearchQuery("")}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+                <Select value={sortBy} onValueChange={(v) => setSortBy(v as SortOption)}>
+                  <SelectTrigger className="w-[200px] h-12 rounded-full bg-card shadow-sm border-border/50">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="date-modified">Last Modified</SelectItem>
+                    <SelectItem value="date-created">Date Created</SelectItem>
+                    <SelectItem value="a-z">A-Z</SelectItem>
+                    <SelectItem value="z-a">Z-A</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Notes Grid */}
+              {activeSection && filteredNotes.length > 0 ? (
+                <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  {filteredNotes.map((note) => (
+                    <NoteCard
+                      key={note.id}
+                      note={{
+                        ...note,
+                        content: getHighlightedContent(note.content, searchQuery),
+                      }}
+                      onClick={() => handleNoteClick(note)}
+                      onDelete={() => deleteNote(note.id)}
+                      onToggleLock={() => handleNoteLock(note.id)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-20 animate-fade-in">
+                  <div className="mx-auto w-24 h-24 rounded-full bg-gradient-primary flex items-center justify-center mb-6 shadow-glow">
+                    <StickyNote className="h-12 w-12 text-white" />
+                  </div>
+                  {activeSection ? (
+                    <>
+                      <h3 className="text-xl font-semibold text-foreground mb-2">No notes yet</h3>
+                      <p className="text-muted-foreground mb-6">Create your first note to get started!</p>
+                      <Button onClick={() => setShowNewNote(true)} size="lg" className="rounded-full shadow-lg">
+                        <Plus className="h-5 w-5 mr-2" />
+                        Create Note
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <h3 className="text-xl font-semibold text-foreground mb-2">Welcome to NotesApp</h3>
+                      <p className="text-muted-foreground">Create a section first to start organizing your notes</p>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Floating Action Button */}
+        {view === "notes" && activeSection && !activeNote && (
+          <Button
+            className="fixed bottom-8 right-8 h-16 w-16 rounded-full shadow-xl hover:shadow-2xl transition-all duration-300 bg-gradient-primary hover:scale-110 z-50"
+            size="icon"
+            onClick={() => setShowNewNote(true)}
+          >
+            <Plus className="h-7 w-7" />
+          </Button>
+        )}
+      </div>
+
+      {/* Dialogs */}
+      <Dialog open={showNewSection} onOpenChange={setShowNewSection}>
+        <DialogContent className="rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>Create New Section</DialogTitle>
+            <DialogDescription>Organize your notes with a new section</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 pt-4">
+            <Input
+              placeholder="Section name..."
+              value={newSectionName}
+              onChange={(e) => setNewSectionName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && createSection()}
+              autoFocus
+              className="h-12"
+            />
+            <Button onClick={createSection} className="w-full h-12 rounded-full">
+              Create Section
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showNewNote} onOpenChange={setShowNewNote}>
+        <DialogContent className="rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>Create New Note</DialogTitle>
+            <DialogDescription>Add a new note to your collection</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 pt-4">
+            <Input
+              placeholder="Note title..."
+              value={newNoteTitle}
+              onChange={(e) => setNewNoteTitle(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && createNote()}
+              autoFocus
+              className="h-12"
+            />
+            <Button onClick={createNote} className="w-full h-12 rounded-full">
+              Create Note
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <DrawingCanvas open={showDrawing} onOpenChange={setShowDrawing} onSave={insertDrawing} />
+
+      {pinModalConfig && (
+        <PinModal
+          open={showPinModal}
+          onOpenChange={setShowPinModal}
+          mode={pinModalConfig.mode}
+          title={pinModalConfig.title}
+          onSubmit={pinModalConfig.onSubmit}
+        />
+      )}
+    </div>
+  );
+};
+
+export default Index;
